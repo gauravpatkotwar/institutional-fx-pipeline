@@ -195,6 +195,7 @@ class DuckDBAnalytics:
     
     def compute_pair_stats(self, symbol: str) -> pd.DataFrame:
         """Compute comprehensive statistics for a currency pair."""
+        sym_clean = symbol.replace('/', '_').replace('.', '_')
         sql = f"""
         SELECT 
             symbol,
@@ -207,7 +208,7 @@ class DuckDBAnalytics:
             AVG(spread_pips) as avg_spread_pips,
             MAX(high - low) as max_range,
             AVG(high - low) as avg_range
-        FROM {symbol.replace('/', '_').replace('.', '_')} 
+        FROM {sym_clean} 
         GROUP BY symbol
         """
         return self.query(sql)
@@ -215,6 +216,7 @@ class DuckDBAnalytics:
     def compute_rolling_correlation(self, symbols: List[str], window: int = 1000) -> pd.DataFrame:
         """Compute rolling correlations between pairs."""
         # Requires prices in long format
+        sym_list = ",".join([f"'{s}'" for s in symbols])
         sql = f"""
         SELECT 
             datetime,
@@ -222,18 +224,19 @@ class DuckDBAnalytics:
             close,
             AVG(close) OVER (PARTITION BY symbol ORDER BY datetime ROWS BETWEEN {window} PRECEDING AND CURRENT ROW) as ma_close
         FROM prices
-        WHERE symbol IN ({','.join([f\"'{s}'\" for s in symbols])})
+        WHERE symbol IN ({sym_list})
         """
         return self.query(sql)
     
     def detect_gaps(self, symbol: str, expected_freq: str = "1min") -> pd.DataFrame:
         """Detect gaps in time series data."""
+        sym_clean = symbol.replace('/', '_').replace('.', '_')
         sql = f"""
         SELECT 
             datetime,
             LAG(datetime) OVER (ORDER BY datetime) as prev_dt,
             datetime - LAG(datetime) OVER (ORDER BY datetime) as gap
-        FROM {symbol.replace('/', '_').replace('.', '_')}
+        FROM {sym_clean}
         WHERE gap > INTERVAL '{expected_freq}'
         ORDER BY gap DESC
         """

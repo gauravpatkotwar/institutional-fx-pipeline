@@ -27,18 +27,18 @@ import numpy as np
 import pandas as pd
 
 # Import institutional modules
-from data.ingestion import HistDataIngester, DataConfig, load_processed_data
-from features.advanced_features import AdvancedFeatureEngine
-from models.volatility_regime import (
+from institutional.data.ingestion import HistDataIngester, DataConfig, load_processed_data
+from institutional.features.advanced_features import AdvancedFeatureEngine
+from institutional.models.volatility_regime import (
     GARCHModel, GARCHConfig, RealizedVolatility, RegimeModel, VolatilityForecaster
 )
-from models.ml_pipeline import MLPipeline, ModelConfig, PurgedKFoldCV, evaluate_model
-from portfolio.optimization import (
+from institutional.models.ml_pipeline import MLPipeline, ModelConfig, PurgedKFoldCV, evaluate_model
+from institutional.portfolio.optimization import (
     HRPOptimizer, RiskParityOptimizer, MeanVarianceOptimizer,
     PortfolioConfig, PortfolioRiskManager
 )
-from rl.trading_env import FXTradingEnv, TradingEnvConfig
-from core.event_engine import BacktestEngine, Order, OrderSide, OrderType, PerLotCommission, FixedSlippage
+from institutional.rl.trading_env import FXTradingEnv, TradingEnvConfig
+from institutional.core.event_engine import BacktestEngine, Order, OrderSide, OrderType, PerLotCommission, FixedSlippage
 
 
 @dataclass

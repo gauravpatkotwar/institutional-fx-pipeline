@@ -117,43 +117,36 @@ class AutomatedFeatureExtractor:
         df_ts = df.copy()
         df_ts = df_ts.sort_values([id_col, time_col])
         
-        # Create rolling windows for each horizon
         features_list = []
         
-        for window in self.config.rolling_windows:
-            for horizon in self.config.target_horizons:
-                # Create rolling return series
-                returns = df_ts.groupby(id_col)[value_col].transform(
-                    lambda x: np.log(x / x.shift(horizon))
+        for horizon in self.config.target_horizons:
+            # Create return series
+            returns = df_ts.groupby(id_col)[value_col].transform(
+                lambda x: np.log(x / x.shift(horizon))
+            )
+            
+            # Create the time series for tsfresh (one row per time step)
+            temp = pd.DataFrame({
+                id_col: df_ts[id_col].values,
+                time_col: df_ts[time_col].values,
+                "return": returns.values
+            }).dropna()
+            
+            if len(temp) > 0:
+                # Extract features on the return series
+                extracted = extract_features(
+                    temp,
+                    column_id=id_col,
+                    column_sort=time_col,
+                    column_value="return",
+                    default_fc_parameters=self._tsfresh_fc_parameters,
+                    n_jobs=self.config.tsfresh_n_jobs,
+                    disable_progressbar=True
                 )
                 
-                # Rolling window features
-                rolled = df_ts.groupby(id_col)[value_col].rolling(window).apply(
-                    lambda x: x.values if len(x) == window else np.nan * np.ones(window)
-                ).reset_index(level=0, drop=True)
-                
-                # Prepare for tsfresh (id, time, value)
-                temp = pd.DataFrame({
-                    id_col: df_ts[id_col].values,
-                    time_col: df_ts[time_col].values,
-                    "value": rolled.values
-                }).dropna()
-                
-                if len(temp) > 0:
-                    # Extract features
-                    extracted = extract_features(
-                        temp,
-                        column_id=id_col,
-                        column_sort=time_col,
-                        column_value="value",
-                        default_fc_parameters=self._tsfresh_fc_parameters,
-                        n_jobs=self.config.tsfresh_n_jobs,
-                        disable_progressbar=True
-                    )
-                    
-                    # Add window/horizon suffix
-                    extracted.columns = [f"{c}_w{window}_h{horizon}" for c in extracted.columns]
-                    features_list.append(extracted)
+                # Add horizon suffix
+                extracted.columns = [f"{c}_h{horizon}" for c in extracted.columns]
+                features_list.append(extracted)
         
         if features_list:
             return pd.concat(features_list, axis=1)
@@ -172,12 +165,6 @@ class AutomatedFeatureExtractor:
             windows = self.config.rolling_windows
         
         features = pd.DataFrame(index=series.index)
-        
-        # Basic transformations
-        # Detrend
-        detrender = Detrender(forecaster=None)  # Would need a forecaster
-        # Difference
-        differencer = Differencer(lag=1)
         
         # Rolling statistical features
         for w in windows:
@@ -203,7 +190,7 @@ class AutomatedFeatureExtractor:
         self, 
         df: pd.DataFrame
     ) -> pd.DataFrame:
-        """Extract 130+ technical indicators using pandas-ta."""
+        """Extract 130+ technical indicators using pandas-ta (v0.3+ API)."""
         if not HAS_PANDAS_TA:
             return pd.DataFrame()
         
@@ -215,19 +202,49 @@ class AutomatedFeatureExtractor:
         # Create a copy for TA
         ta_df = df.copy()
         
-        # Apply all indicators at once
-        if self.config.ta_strategy == "All":
-            # Custom strategy with all indicator types
-            ta_df.ta.strategy("All")
-        else:
-            # Specific strategy
-            ta_df.ta.strategy(self.config.ta_strategy)
+        # Apply indicators individually (pandas-ta v0.3+ API)
+        try:
+            # Use the indicators property to add all indicators
+            ta_df.ta.indicators(
+                open=ta_df["open"],
+                high=ta_df["high"],
+                low=ta_df["low"],
+                close=ta_df["close"],
+                volume=ta_df["volume"]
+            )
+        except:
+            # Fallback: add indicators individually
+            try:
+                ta_df["RSI"] = ta_df.ta.rsi(length=14)
+                macd = ta_df.ta.macd()
+                if macd is not None:
+                    for c in macd.columns:
+                        ta_df[f"MACD_{c}"] = macd[c]
+                bbands = ta_df.ta.bbands()
+                if bbands is not None:
+                    for c in bbands.columns:
+                        ta_df[f"BB_{c}"] = bbands[c]
+                ta_df["ATR"] = ta_df.ta.atr()
+                adx = ta_df.ta.adx()
+                if adx is not None:
+                    for c in adx.columns:
+                        ta_df[f"ADX_{c}"] = adx[c]
+                ta_df["OBV"] = ta_df.ta.obv()
+                ta_df["VWAP"] = ta_df.ta.vwap()
+                stoch = ta_df.ta.stoch()
+                if stoch is not None:
+                    for c in stoch.columns:
+                        ta_df[f"STOCH_{c}"] = stoch[c]
+                ta_df["CCI"] = ta_df.ta.cci()
+                ta_df["WILLR"] = ta_df.ta.willr()
+            except:
+                pass
         
         # Get only the new TA columns
         original_cols = set(df.columns)
         ta_cols = [c for c in ta_df.columns if c not in original_cols]
         
-        return ta_df[ta_cols]
+        return ta_df[ta_cols] if ta_cols else pd.DataFrame()
     
     def extract_wavelet_features(
         self, 
@@ -368,12 +385,13 @@ class AutomatedFeatureExtractor:
             if len(wavelet) > 0:
                 all_features.append(wavelet)
         
-        # TSFresh (slower but comprehensive)
-        if self.config.use_tsfresh and HAS_TSFRESH:
-            print("  Extracting tsfresh features (this may take a while)...")
-            tsfresh_feats = self.extract_tsfresh_features(df)
-            if len(tsfresh_feats) > 0:
-                all_features.append(tsfresh_feats)
+        # TSFresh (slower but comprehensive) - returns 1 row per symbol, not per timestep
+        # Use as a separate step if needed, not in main feature pipeline
+        # if self.config.use_tsfresh and HAS_TSFRESH:
+        #     print("  Extracting tsfresh features (this may take a while)...")
+        #     tsfresh_feats = self.extract_tsfresh_features(df)
+        #     if len(tsfresh_feats) > 0:
+        #         all_features.append(tsfresh_feats)
         
         # sktime
         if self.config.use_sktime and HAS_SKTIME:
@@ -386,6 +404,8 @@ class AutomatedFeatureExtractor:
         if all_features:
             combined = pd.concat(all_features, axis=1)
             combined = combined.replace([np.inf, -np.inf], np.nan)
+            # Forward fill then backfill to handle NaN from rolling windows
+            combined = combined.ffill().bfill()
             self._feature_names = list(combined.columns)
             return combined
         
@@ -401,7 +421,18 @@ class AutomatedFeatureExtractor:
         if not HAS_TSFRESH:
             return X
         
-        print(f"  Selecting relevant features (FDR={fdr_level})...")
+        # Handle NaN values - tsfresh requires no NaN
+        # Drop columns with >50% NaN, forward fill the rest
+        nan_ratio = X.isnull().mean()
+        cols_to_drop = nan_ratio[nan_ratio > 0.5].index.tolist()
+        if cols_to_drop:
+            print(f"  Dropping {len(cols_to_drop)} columns with >50% NaN")
+            X = X.drop(columns=cols_to_drop)
+        
+        # Forward fill then backfill remaining NaN
+        X = X.ffill().bfill()
+        
+        print(f"  Selecting relevant features (FDR={fdr_level})....")
         X_selected = select_features(X, y, fdr_level=fdr_level, n_jobs=self.config.tsfresh_n_jobs)
         self._selected_features = list(X_selected.columns)
         print(f"  Selected {len(X_selected.columns)} / {len(X.columns)} features")

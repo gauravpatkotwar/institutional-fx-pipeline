@@ -72,7 +72,6 @@ class HMMConfig:
     n_iter: int = 100
     tol: float = 1e-4
     random_state: int = 42
-    n_init: int = 10
     
     # Feature engineering for HMM
     feature_windows: List[int] = None
@@ -118,16 +117,16 @@ class MetaLabeler:
         self.feature_names = []
         self.is_fitted = False
     
-    def _create_primary_model(self):
+    def _create_primary_model(self, n_classes: int = 3):
         """Create primary signal model."""
         if self.config.primary_model_type == "lgbm":
             import lightgbm as lgb
-            params = {"objective": "multiclass", "verbosity": -1, "n_estimators": 300}
+            params = {"objective": "multiclass", "verbosity": -1, "n_estimators": 300, "num_class": n_classes}
             params.update(self.config.primary_params)
             return lgb.LGBMClassifier(**params)
         elif self.config.primary_model_type == "xgb":
             import xgboost as xgb
-            params = {"objective": "multi:softprob", "verbosity": 0, "n_estimators": 300}
+            params = {"objective": "multi:softprob", "verbosity": 0, "n_estimators": 300, "num_class": n_classes}
             params.update(self.config.primary_params)
             return xgb.XGBClassifier(**params)
         elif self.config.primary_model_type == "rf":
@@ -219,14 +218,23 @@ class MetaLabeler:
         X_train_scaled = self.scaler.fit_transform(X_train)
         X_val_scaled = self.scaler.transform(X_val)
         
+        # Handle NaN in scaled features
+        X_train_scaled = pd.DataFrame(X_train_scaled).ffill().bfill().values
+        X_val_scaled = pd.DataFrame(X_val_scaled).ffill().bfill().values
+        
         # 1. Train primary model
         print("Training primary model...")
-        self.primary_model = self._create_primary_model()
+        n_classes = len(np.unique(y_train))
+        self.primary_model = self._create_primary_model(n_classes=n_classes)
         self.primary_model.fit(X_train_scaled, y_train)
         
         # 2. Generate primary predictions on validation set
         val_pred = self.primary_model.predict(X_val_scaled)
         val_proba = self.primary_model.predict_proba(X_val_scaled)
+        
+        # Handle NaN in predictions
+        val_pred = pd.Series(val_pred).ffill().bfill().values
+        val_proba = pd.DataFrame(val_proba).ffill().bfill().values
         
         # 3. Create meta-labels: 1 if primary correct, 0 if wrong
         meta_labels = (val_pred == y_val).astype(int)
@@ -238,6 +246,13 @@ class MetaLabeler:
             val_pred.reshape(-1, 1),  # Predicted class
             np.max(val_proba, axis=1).reshape(-1, 1),  # Max confidence
         ])
+        
+        # Handle NaN in meta_features
+        meta_features = pd.DataFrame(meta_features).ffill().bfill().values
+        
+        # Final check for any remaining NaN
+        if np.any(np.isnan(meta_features)):
+            meta_features = np.nan_to_num(meta_features, nan=0.0)
         
         # 4. Train meta-model
         print("Training meta-model...")
@@ -279,6 +294,9 @@ class MetaLabeler:
         # Scale
         X_scaled = self.scaler.transform(X)
         
+        # Handle NaN
+        X_scaled = pd.DataFrame(X_scaled).ffill().bfill().values
+        
         # Primary prediction
         primary_pred = self.primary_model.predict(X_scaled)
         primary_proba = self.primary_model.predict_proba(X_scaled)
@@ -288,11 +306,16 @@ class MetaLabeler:
         
         # Meta-features
         meta_features = np.hstack([
-            self.scaler.transform(X),
+            X_scaled,
             primary_proba,
             primary_pred.reshape(-1, 1),
             np.max(primary_proba, axis=1).reshape(-1, 1),
         ])
+        
+        # Handle NaN
+        meta_features = pd.DataFrame(meta_features).ffill().bfill().values
+        if np.any(np.isnan(meta_features)):
+            meta_features = np.nan_to_num(meta_features, nan=0.0)
         
         # Meta prediction
         meta_proba = self.meta_model.predict_proba(meta_features)[:, 1]
@@ -428,8 +451,7 @@ class HMMRegimeDetector:
             covariance_type=self.config.covariance_type,
             n_iter=self.config.n_iter,
             tol=self.config.tol,
-            random_state=self.config.random_state,
-            n_init=self.config.n_init
+            random_state=self.config.random_state
         )
         
         self.model.fit(X_scaled)
@@ -683,9 +705,6 @@ if __name__ == "__main__":
         "close": price,
         "volume": np.random.randint(100, 1000, n),
     })
-    
-    # Features
-    X = np.random.randn(n, 20)
     
     # Test HMM
     print("Testing HMM...")
