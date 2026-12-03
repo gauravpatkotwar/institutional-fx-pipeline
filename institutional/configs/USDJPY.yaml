@@ -1,0 +1,23 @@
+symbol: USD/JPY
+data_frequency: 1min
+start_date: '2020-01-01'
+lookback_window: 100
+profit_target_pips: 25
+stop_loss_pips: 12
+max_holding_bars: 20
+cv_splits: 5
+cv_embargo: 0.01
+model_types:
+- lgb
+model_params: {}
+garch_models:
+- GARCH
+initial_cash: 100000.0
+commission_per_lot: 7.0
+slippage_pips: 0.8
+max_position_lots: 10.0
+max_daily_loss_pct: 0.03
+max_drawdown_pct: 0.15
+output_dir: output
+save_models: true
+save_predictions: true
