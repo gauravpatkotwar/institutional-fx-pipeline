@@ -29,11 +29,12 @@ data/
 *.csv
 *.h5
 
-# Models
+# Models (root only, not institutional/models)
 models/
 *.pkl
 *.joblib
 *.model
+!institutional/models/
 
 # Logs
 logs/
